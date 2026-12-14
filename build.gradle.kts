@@ -6,7 +6,20 @@ plugins {
     id("org.jetbrains.changelog")
 }
 
-version = "1.1.0"
+version = "1.1.1"
+
+kotlin {
+    compilerOptions {
+        // Kotlin 2.2+ defaults to -jvm-default=enable, which makes the compiler synthesize
+        // delegating bridges in implementing classes for every interface default method that
+        // isn't overridden. RecordingStatusWidget doesn't override StatusBarWidget.getPresentation*,
+        // so two such bridges were compiled against the now-deprecated getPresentation(PlatformType)
+        // overload — which the Marketplace verifier flags as "deprecated API usages" (IU-263).
+        // NO_COMPATIBILITY compiles interface defaults as Java 8 default methods and emits no
+        // bridges; dispatch is identical (verified by runtime smoke test against 253.33813.55).
+        jvmDefault.set(org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode.NO_COMPATIBILITY)
+    }
+}
 
 dependencies {
     testImplementation("junit:junit:4.13.2")

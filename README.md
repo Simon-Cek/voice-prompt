@@ -16,4 +16,4 @@ Requires JDK 17+ on `PATH` (the Gradle toolchain resolves the rest).
 
 ## Status
 
-v1.1.0 — released. Faster dictation (a long-lived whisper-server keeps the model warm), a status bar indicator, opt-in keep-ready microphone, one shared data folder (`VOICE_PROMPT_HOME`), and fail-closed model downloads with resume. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
+v1.1.1 — released. Maintenance release clearing the JetBrains Marketplace verifier's deprecated-API warning (no behavior change). All v1.1.0 features — faster dictation (a long-lived whisper-server keeps the model warm), a status bar indicator, opt-in keep-ready microphone, one shared data folder (`VOICE_PROMPT_HOME`), and fail-closed model downloads with resume — unchanged. See [CHANGELOG.md](CHANGELOG.md) for the release notes.

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-14
+
+### Fixed
+
+- **Clean Marketplace verification.** The JetBrains Marketplace verifier flagged two deprecated API usages in 1.1.0: the Kotlin compiler synthesized bridge methods in the status bar widget delegating to the deprecated `StatusBarWidget.getPresentation` overload. The build now compiles Kotlin interface defaults with `-jvm-default=no-compatibility`, which emits no such bridges; the plugin verifier reports zero deprecated API usages across 2024.2 through 2026.3 EAP. No behavior change.
+
 ## [1.1.0] - 2026-10-17
 
 Faster dictation, one shared data folder, and fail-closed model downloads.
