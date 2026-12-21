@@ -15,6 +15,8 @@
 ### Fixed
 
 - **Dictated text now reaches the chat input you can see.** Since GitHub Copilot 1.22 the chat can live in the Agent Threads tool window or an editor tab instead of the "GitHub Copilot Chat" tool window, so the previous input scan only found hidden copies of the composer and your words landed where you couldn't see them. Voice Prompt now resolves the live composer through Copilot's own session API — the same route its "prefill the input" feature uses — so text appears in the input you're looking at, falling back to the tool-window scan when that route isn't available.
+- **A closed Copilot chat is reopened for delivery.** Dictating while the "GitHub Copilot Chat" tool window was closed — or never opened in the current IDE session — used to end in a "cannot insert" balloon. Voice Prompt now reopens the chat (through the platform's tool-window manager, or through Copilot's own show-chat API when no window is registered yet) and inserts the transcript once the input appears. The balloon remains the last resort when the chat cannot be opened.
+- **Clicking the status bar widget opens Voice Prompt settings again.** The October widget rework moved the visual slots onto child components but left the click listener on the widget's parent panel — Swing delivers mouse events to the innermost component and does not bubble them to ancestors, so clicks on the icon or the text never reached the handler. The listener now sits on the widget's own components.
 
 ## [1.1.1] - 2026-12-14
 
