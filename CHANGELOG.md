@@ -2,6 +2,16 @@
 
 # Voice Prompt Changelog
 
+## [Unreleased]
+
+### Added
+
+- **A one-line timing summary per dictation.** Every delivered clip now logs a `voice-prompt timing:` line (capture wall time, audio length, inference, delivery, model, engine, threads) to `idea.log` — numbers only, never the transcript — so the dictation pipeline can be measured instead of guessed. A performance ledger and design notes live in [docs/perf-notes.md](docs/perf-notes.md).
+
+### Changed
+
+- **Documentation hygiene:** the pre-implementation plan doc is marked historical (README and changelog are the source of truth), the README gains a Performance section, and repository metadata (description, topics) is documented for the maintainer.
+
 ## [1.2.0] - 2026-12-21
 
 ### Added

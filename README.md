@@ -2,7 +2,7 @@
 
 Voice input for GitHub Copilot Chat in IntelliJ-based IDEs. Hold a shortcut, speak, release — your words land in the Copilot chat input (even if the editor has focus), transcribed locally with one of two engines: whisper.cpp or NVIDIA Nemotron 3.5 ASR. No cloud calls by default.
 
-See [copilot-voice-plan.md](copilot-voice-plan.md) for the full plan (goals, architecture, MVP scope, risks).
+See [copilot-voice-plan.md](copilot-voice-plan.md) for the original pre-implementation plan (historical — this README and [CHANGELOG.md](CHANGELOG.md) are the source of truth for current behavior).
 
 ## Building
 
@@ -13,6 +13,13 @@ See [copilot-voice-plan.md](copilot-voice-plan.md) for the full plan (goals, arc
 ```
 
 Requires JDK 17+ on `PATH` (the Gradle toolchain resolves the rest).
+
+## Performance
+
+- **The model stays loaded.** Whisper runs in a long-lived `whisper-server` process bound to `127.0.0.1`: the model loads once per session, not per utterance. The server restarts when the model, GPU or thread settings change, stops after 10 minutes idle, and falls back automatically to a one-shot `whisper-cli` run when it cannot start (with a one-time notification). The Nemotron engine runs per-utterance via its CLI.
+- **Processing modes.** CPU, GPU (Vulkan) or Automatic. A *confirmed* GPU failure — the GPU run failed and the CPU run of the same utterance succeeded — is remembered per model for the rest of the IDE session, so later utterances go straight to CPU. Changing the Processing setting re-enables the GPU.
+- **Threads.** The default is half the logical processor count (≈ physical cores); configurable in Settings | Tools | Voice Prompt.
+- **Timing and diagnostics.** Every delivered dictation logs one `voice-prompt timing:` line (capture, audio length, inference, delivery, model, engine, threads) to `idea.log` — numbers only, never the transcript. See [docs/perf-notes.md](docs/perf-notes.md) for the performance ledger and design notes.
 
 ## Status
 

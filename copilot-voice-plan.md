@@ -1,5 +1,11 @@
 # Copilot Voice: Plan for an IntelliJ Plugin
 
+> **Historical document — superseded by the shipped implementation.** This is the original
+> pre-implementation plan (kept for context and decisions trail). For current behavior read
+> [README.md](README.md) and [CHANGELOG.md](CHANGELOG.md); some details below are stale (e.g. the
+> default shortcut, the per-utterance `whisper-cli` design — the plugin now runs a long-lived,
+> resident `whisper-server` — and the "Polished" goals that were never implemented).
+
 Voice input for GitHub Copilot Chat in IntelliJ-based IDEs.
 
 ---
