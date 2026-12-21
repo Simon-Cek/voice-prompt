@@ -2,6 +2,7 @@ package io.github.simoncek.voiceprompt.statusbar
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.IconLoader
@@ -110,6 +111,7 @@ class RecordingStatusWidget(private val project: Project) : IconLikeCustomStatus
 
     private val status = DictationStatus.instance
     private val settings = CopilotVoiceSettings.instance
+    private val log = Logger.getInstance(RecordingStatusWidget::class.java)
 
     @Volatile
     private var statusBar: StatusBar? = null
@@ -161,17 +163,31 @@ class RecordingStatusWidget(private val project: Project) : IconLikeCustomStatus
         layout = BoxLayout(this, BoxLayout.X_AXIS)
         isOpaque = false
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-        addMouseListener(object : MouseAdapter() {
-            override fun mouseReleased(e: MouseEvent) {
-                onClick()
-            }
-        })
         add(iconSlot)
         add(spinnerSlot)
         add(textLabel)
     }
 
+    /**
+     * The click handler, shared by the three leaf components. Swing delivers a mouse event to
+     * the deepest component under the cursor and does not bubble it up to an ancestor's
+     * MouseListener, so the listener has to sit on the leaves the user actually hits (the icon,
+     * the spinner, the label) — a listener on the parent panel alone never sees a click that
+     * lands on a child. Before the status-bar phase rework the widget was a single JLabel and
+     * the listener sat on it directly; the slot-based rework moved the children in but left the
+     * listener on the parent, so clicks on the icon or text went nowhere. Being on the leaves
+     * only, this cannot double-fire even if a future platform starts propagating child events.
+     */
+    private val clickListener = object : MouseAdapter() {
+        override fun mouseReleased(e: MouseEvent) {
+            onClick()
+        }
+    }
+
     init {
+        iconLabel.addMouseListener(clickListener)
+        spinner.addMouseListener(clickListener)
+        textLabel.addMouseListener(clickListener)
         // Both callbacks arrive on the EDT (DictationStatus marshals phase changes, and the
         // settings checkbox fires from the settings UI), so render() may touch Swing.
         status.addListener(phaseListener)
@@ -327,7 +343,12 @@ class RecordingStatusWidget(private val project: Project) : IconLikeCustomStatus
     }
 
     private fun onClick() {
-        when (clickAction(status.phase)) {
+        val phase = status.phase
+        val action = clickAction(phase)
+        // Diagnostic (2026-12-21): a "clicking the widget does nothing" report needs a trace —
+        // this line says whether the click reached the widget and what the live phase decided.
+        log.info("widget click: phase=$phase action=$action")
+        when (action) {
             ClickAction.OPEN_SETTINGS ->
                 ShowSettingsUtil.getInstance().showSettingsDialog(project, VoiceBundle["settings.title"])
             ClickAction.STOP_RECORDING -> PushToTalkAction.stopRecording()
