@@ -34,7 +34,6 @@ object CopilotSessionRoute {
 
     private val log = Logger.getInstance(CopilotSessionRoute::class.java)
 
-    private const val COPILOT_PLUGIN_ID = "com.github.copilot"
     private const val MANAGER_CLASS = "com.github.copilot.agent.session.CopilotAgentSessionManager"
 
     /**
@@ -42,11 +41,11 @@ object CopilotSessionRoute {
      * Copilot is not installed, or the session API does not look like the chain above. Never
      * throws: every failure mode degrades to null so the caller can fall back.
      */
-    fun findInput(project: Project): JTextComponent? = findInput(project, pluginClassLoader())
+    fun findInput(project: Project): JTextComponent? = findInput(project, copilotPluginClassLoader())
 
     /**
      * [classLoader] is the test seam: it substitutes the Copilot plugin's classloader (test stubs
-     * mirror the reflection shape). Production always passes [pluginClassLoader].
+     * mirror the reflection shape). Production always passes [copilotPluginClassLoader].
      */
     internal fun findInput(project: Project, classLoader: ClassLoader?): JTextComponent? {
         if (classLoader == null) {
@@ -81,26 +80,31 @@ object CopilotSessionRoute {
             null
         }
     }
-
-    /**
-     * The Copilot plugin's classloader, or null when the plugin is not installed/loaded.
-     *
-     * Intentionally reflective, exactly like [CopilotVersion.lookup]: the static
-     * `PluginManager.getPlugin` / `PluginManagerCore.getPlugin` facades are `@ApiStatus.Internal`
-     * from platform 262 on (they fail the Plugin Verifier build), and `PluginId.getId` is only a
-     * plain static method up to 251 — reflecting the long-stable facade keeps this binary-
-     * compatible across 242..263 and the verifier clean. `getPluginClassLoader` is resolved on the
-     * descriptor's runtime class, so it works whether the interface or the impl declares it.
-     */
-    private fun pluginClassLoader(): ClassLoader? = try {
-        val pluginIdClass = Class.forName("com.intellij.openapi.extensions.PluginId")
-        val pluginId = pluginIdClass.getMethod("getId", String::class.java).invoke(null, COPILOT_PLUGIN_ID)
-        val descriptor = Class.forName("com.intellij.ide.plugins.PluginManager")
-            .getMethod("getPlugin", pluginIdClass)
-            .invoke(null, pluginId)
-        descriptor?.javaClass?.getMethod("getPluginClassLoader")?.invoke(descriptor) as? ClassLoader
-    } catch (t: Throwable) {
-        log.debug("session route: cannot resolve the Copilot classloader (${t.javaClass.simpleName})")
-        null
-    }
 }
+
+/**
+ * The Copilot plugin's classloader, or null when the plugin is not installed/loaded. Shared by
+ * every reflective route into Copilot ([CopilotSessionRoute], [CopilotChatOpener]).
+ *
+ * Intentionally reflective, exactly like [CopilotVersion.lookup]: the static
+ * `PluginManager.getPlugin` / `PluginManagerCore.getPlugin` facades are `@ApiStatus.Internal`
+ * from platform 262 on (they fail the Plugin Verifier build), and `PluginId.getId` is only a
+ * plain static method up to 251 — reflecting the long-stable facade keeps this binary-
+ * compatible across 242..263 and the verifier clean. `getPluginClassLoader` is resolved on the
+ * descriptor's runtime class, so it works whether the interface or the impl declares it.
+ */
+internal fun copilotPluginClassLoader(): ClassLoader? = try {
+    val pluginIdClass = Class.forName("com.intellij.openapi.extensions.PluginId")
+    val pluginId = pluginIdClass.getMethod("getId", String::class.java).invoke(null, COPILOT_PLUGIN_ID)
+    val descriptor = Class.forName("com.intellij.ide.plugins.PluginManager")
+        .getMethod("getPlugin", pluginIdClass)
+        .invoke(null, pluginId)
+    descriptor?.javaClass?.getMethod("getPluginClassLoader")?.invoke(descriptor) as? ClassLoader
+} catch (t: Throwable) {
+    classLoaderLog.debug("cannot resolve the Copilot classloader (${t.javaClass.simpleName})")
+    null
+}
+
+private const val COPILOT_PLUGIN_ID = "com.github.copilot"
+
+private val classLoaderLog: Logger = Logger.getInstance("io.github.simoncek.voiceprompt.sink.CopilotPluginClassLoader")

@@ -44,6 +44,15 @@ sealed class ChatInput {
 interface ChatLocator {
     fun findToolWindow(project: Project?): ToolWindow?
     fun findInput(window: ToolWindow): ChatInput?
+
+    /**
+     * The Copilot chat tool window by well-known id — registered or not, with or without content.
+     * Unlike [findToolWindow] there is no component gate: a closed tool window keeps its
+     * registration but loses its content until the host rebuilds it on the next open, and the
+     * delivery path needs exactly that window to force it open (see [CopilotChatOpener] for the
+     * case where no window is registered at all).
+     */
+    fun findChatToolWindow(project: Project?): ToolWindow?
 }
 
 /**
@@ -72,6 +81,8 @@ object CopilotChatLocator {
     fun findToolWindow(project: Project?): ToolWindow? = locator().findToolWindow(project)
 
     fun findInput(window: ToolWindow): ChatInput? = locator().findInput(window)
+
+    fun findChatToolWindow(project: Project?): ToolWindow? = locator().findChatToolWindow(project)
 }
 
 /**
@@ -102,6 +113,20 @@ class LenientChatLocator : ChatLocator {
             .filter { it.title?.lowercase()?.contains("copilot") == true }
         return copilotWindows.firstOrNull { it.title?.lowercase()?.contains("chat") == true }
             ?: copilotWindows.firstOrNull()
+    }
+
+    /**
+     * The chat tool window by well-known id, with no content gate — the lookup the delivery path
+     * uses to force a *closed* chat open: a closed window keeps its registration (the stripe
+     * button stays, [ToolWindowManager.getToolWindow] still answers) but its content is only
+     * rebuilt when it is shown again, so the component-gated [findToolWindow] skips exactly the
+     * window that needs forcing. Returns null only when no candidate id is registered at all —
+     * a chat never opened in this IDE session — which is [CopilotChatOpener]'s case.
+     */
+    override fun findChatToolWindow(project: Project?): ToolWindow? {
+        if (project == null) return null
+        val manager = ToolWindowManager.getInstance(project)
+        return CANDIDATE_IDS.firstNotNullOfOrNull { manager.getToolWindow(it) }
     }
 
     override fun findInput(window: ToolWindow): ChatInput? {

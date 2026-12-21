@@ -15,6 +15,7 @@ import java.awt.Window
 import java.awt.event.KeyEvent
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 import javax.swing.text.JTextComponent
 
 /**
@@ -100,50 +101,131 @@ class SwingInjectionSink : ChatSink {
         // Fallback: the classic tool-window scan (pre-1.22 layouts, and any Copilot whose session
         // API cannot be reflected into).
         val window = CopilotChatLocator.findToolWindow(p)
-        if (window == null) {
-            dumpVisibleUi("no Copilot tool window found")
-            return onComplete(Result.failure(NoCopilotWindowException()))
+        if (window != null) {
+            // Copilot can create its composer lazily, after the tool window has been shown (review #7):
+            // search inside the "window is shown" callback, and poll if the content is still under
+            // construction — the very first dictation with a closed chat used to find nothing. The
+            // settlement token is checked on every deferred round (review N19).
+            val content = window.contentManager.contents.firstOrNull()
+            when {
+                content == null -> window.show { awaitInput(p, window, text, autoSend, isCancelled, onComplete, OPEN_POLL_DEADLINE_MS) }
+                content.component == null -> window.activate { awaitInput(p, window, text, autoSend, isCancelled, onComplete, OPEN_POLL_DEADLINE_MS) }
+                else -> {
+                    window.show()
+                    // The window has content: if the scan still finds no input, the composer is
+                    // genuinely missing or a hidden twin — fail fast to the next sink instead of
+                    // holding the transcript for the cold-open window.
+                    awaitInput(p, window, text, autoSend, isCancelled, onComplete, CONTENT_POLL_DEADLINE_MS)
+                }
+            }
+            return
         }
 
-        // Copilot can create its composer lazily, after the tool window has been shown (review #7):
-        // search inside the "window is shown" callback, and retry once if the content is still
-        // under construction — the very first dictation with a closed chat used to find nothing.
-        // The settlement token travels with every deferred round (review N19).
-        val content = window.contentManager.contents.firstOrNull()
-        when {
-            content == null -> window.show { attempt(p, window, text, autoSend, last = false, isCancelled, onComplete) }
-            content.component == null -> window.activate { attempt(p, window, text, autoSend, last = false, isCancelled, onComplete) }
-            else -> {
-                window.show()
-                attempt(p, window, text, autoSend, last = false, isCancelled, onComplete)
-            }
-        }
+        // No open window with content. The chat may still be one forced open away: a closed tool
+        // window keeps its registration but no content, and a chat never opened in this IDE
+        // session has no registration at all. Reopen it and deliver once the composer appears,
+        // instead of failing straight to the balloon.
+        if (forceOpenChat(p, text, autoSend, isCancelled, onComplete)) return
+
+        dumpVisibleUi("no Copilot tool window found")
+        return onComplete(Result.failure(NoCopilotWindowException()))
     }
 
-    private fun attempt(
+    /**
+     * Waits for the chat composer and injects the transcript into it, polling on the EDT for up to
+     * [deadlineMs]. A freshly (re)opened window builds its content asynchronously — the very first
+     * dictation with a closed chat used to find nothing (review #7) — so one retry is not enough
+     * when the window was cold-opened; this keeps looking until the deadline. The chain's
+     * settlement token is checked every round (review N19): once the chain has reported — the
+     * safety timer fired, the transcript went to the balloon — polling stops and the sink backs
+     * out instead of inserting twice.
+     *
+     * [window] is null only on the controller route of [forceOpenChat], where the tool-window
+     * registration itself appears mid-poll (Copilot creates the window when it shows it); every
+     * round then re-resolves it by the well-known chat ids.
+     */
+    private fun awaitInput(
         p: Project,
-        window: ToolWindow,
+        window: ToolWindow?,
         text: String,
         autoSend: Boolean,
-        last: Boolean,
         isCancelled: () -> Boolean,
         onComplete: (Result<Unit>) -> Unit,
+        deadlineMs: Long,
     ) {
-        val input = CopilotChatLocator.findInput(window)
-        if (input != null) {
-            onComplete(inject(p, input, text, autoSend, isCancelled))
-            return
+        val deadline = System.currentTimeMillis() + deadlineMs
+
+        fun poll() {
+            if (isCancelled()) {
+                log.warn("awaitInput: the chain settled while waiting for the composer; backing out")
+                onComplete(Result.failure(SinkCancelledException()))
+                return
+            }
+            val w = window ?: CopilotChatLocator.findChatToolWindow(p)
+            if (w != null) {
+                val input = CopilotChatLocator.findInput(w)
+                if (input != null) {
+                    onComplete(inject(p, input, text, autoSend, isCancelled))
+                    return
+                }
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                dumpVisibleUi(
+                    if (window != null) "no input found in tool window '${window.title}'"
+                    else "no Copilot chat input appeared after the forced open",
+                )
+                onComplete(Result.failure(InputNotFoundException()))
+                return
+            }
+            // The composer — and, on the controller route, the window registration itself — may
+            // still be under construction. Poll on the EDT.
+            Timer(OPEN_POLL_INTERVAL_MS.toInt()) { poll() }.apply { isRepeats = false }.start()
         }
-        if (last) {
-            dumpVisibleUi("no input found in tool window '${window.title}'")
-            onComplete(Result.failure(InputNotFoundException()))
-            return
+
+        poll()
+    }
+
+    /**
+     * The chat is closed — or was never opened in this IDE session, which registers no chat tool
+     * window at all until it is opened the first time (verified: a dictation right after startup
+     * found no tool window, and Copilot's controller only initialized once the chat was shown).
+     * Force it open and let [awaitInput] deliver once the composer appears, instead of failing
+     * straight to the balloon:
+     *
+     * 1. A registered-but-closed window keeps its id in [ToolWindowManager] (the stripe button
+     *    stays); [ToolWindow.show] reopens it and Copilot rebuilds the content.
+     * 2. With no registration at all — or a show() that failed — ask Copilot's own controller to
+     *    show its window ([CopilotChatOpener], reflective); the registration appears once Copilot
+     *    creates it, and the poll picks it up.
+     *
+     * Returns true when an open was requested — success is decided by the poll, and the balloon
+     * stays the last resort when neither route can open anything.
+     */
+    private fun forceOpenChat(
+        p: Project,
+        text: String,
+        autoSend: Boolean,
+        isCancelled: () -> Boolean,
+        onComplete: (Result<Unit>) -> Unit,
+    ): Boolean {
+        val registered = CopilotChatLocator.findChatToolWindow(p)
+        if (registered != null && !registered.isDisposed) {
+            log.info("insert: chat tool window '${registered.id}' is registered but has no content — forcing it open")
+            val shown = runCatching { registered.show() }
+                .onFailure { log.warn("insert: show() on the closed chat window failed (${it.javaClass.simpleName})", it) }
+                .isSuccess
+            if (shown) {
+                awaitInput(p, registered, text, autoSend, isCancelled, onComplete, OPEN_POLL_DEADLINE_MS)
+                return true
+            }
+            // show() failed — fall through to Copilot's own route.
         }
-        // One retry after the event queue has settled — the composer may still be under
-        // construction.
-        ApplicationManager.getApplication().invokeLater {
-            attempt(p, window, text, autoSend, last = true, isCancelled, onComplete)
+        if (CopilotChatOpener.showChatToolWindow(p)) {
+            // The window and its registration appear once Copilot creates it — resolve by id.
+            awaitInput(p, null, text, autoSend, isCancelled, onComplete, OPEN_POLL_DEADLINE_MS)
+            return true
         }
+        return false
     }
 
     /**
@@ -402,5 +484,20 @@ class SwingInjectionSink : ChatSink {
         component.dispatchEvent(
             KeyEvent(component, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), 0, KeyEvent.VK_ENTER, KeyEvent.CHAR_UNDEFINED),
         )
+    }
+
+    private companion object {
+        /**
+         * How long a cold-opened chat gets to build its composer before the sink gives up. Kept
+         * well inside the chain's 5 s safety timeout ([ChatSinkChain.SAFETY_TIMEOUT_MS]) so the
+         * clipboard sink still has time to run if the open fails.
+         */
+        const val OPEN_POLL_DEADLINE_MS = 3_500L
+
+        /** A window that already has content but shows no input: fail fast to the next sink. */
+        const val CONTENT_POLL_DEADLINE_MS = 600L
+
+        /** Poll interval while waiting for the composer (and, on the controller route, the window). */
+        const val OPEN_POLL_INTERVAL_MS = 200L
     }
 }
