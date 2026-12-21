@@ -57,17 +57,21 @@ class WhisperCliEngineTest {
 
     @Test
     fun `builds whisper-cli arguments`() {
+        // Expectations derive from the same objects handed to buildArguments (the engine
+        // stringifies them via toString()/absolutePath), so they hold on every platform —
+        // hardcoded "/tmp/..." strings fail on Windows, where they become C:\tmp\....
+        val wav = java.io.File("/tmp/recording.wav")
         assertEquals(
             listOf(
-                "/opt/copilot-voice/runtime/b5454/linux-x64/whisper-cli",
-                "-m", "/home/user/.cache/models/ggml-base.en.bin",
-                "-f", "/tmp/recording.wav",
+                cli.toString(),
+                "-m", model.toString(),
+                "-f", wav.absolutePath,
                 "-nt",
                 "-l", "en",
                 "--suppress-nst",
                 "--no-gpu",
             ),
-            WhisperCliEngine().buildArguments(cli, java.io.File("/tmp/recording.wav"), model, "en"),
+            WhisperCliEngine().buildArguments(cli, wav, model, "en"),
         )
     }
 

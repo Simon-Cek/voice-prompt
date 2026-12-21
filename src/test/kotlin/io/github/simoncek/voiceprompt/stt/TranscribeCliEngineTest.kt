@@ -30,15 +30,18 @@ class TranscribeCliEngineTest {
 
     @Test
     fun `builds the transcribe-cli arguments on the cpu`() {
+        // Expectations derive from the same objects handed to buildArguments (the engine
+        // stringifies them via toString()/absolutePath), so they hold on every platform —
+        // hardcoded "/tmp/..." strings fail on Windows, where they become C:\tmp\....
         assertEquals(
             listOf(
-                "/opt/voice-prompt/runtime/v0.6.0/linux-x64/transcribe-cli",
-                "-m", "/home/user/.voice-prompt/models/gguf-nemotron-q4_k_m.gguf",
+                cli.toString(),
+                "-m", model.toString(),
                 "--language", "en-US",
                 "--timestamps", "none",
-                "-o", "/tmp/transcript-out.txt",
+                "-o", outFile.toString(),
                 "--backend", "cpu",
-                "/tmp/recording.wav",
+                wav.absolutePath,
             ),
             args(),
         )
@@ -71,7 +74,7 @@ class TranscribeCliEngineTest {
     @Test
     fun `the audio file is the trailing positional argument`() {
         val a = args()
-        assertEquals("/tmp/recording.wav", a.last())
+        assertEquals(wav.absolutePath, a.last())
         assertFalse("the audio must not be passed with -f (that is whisper-cli)", a.contains("-f"))
     }
 
