@@ -669,7 +669,7 @@ object WhisperServerEngine {
                 // Review N9: carry the status so the caller can tell a rejected request (4xx, keep
                 // the warm server) from a failed inference (5xx, a GPU-failure candidate).
                 // The bundled whisper-server reports a failed inference as HTTP 500 with a JSON
-                // error body (verified against v1.9.5 server.cpp), never as 200 + error text.
+                // error body (re-verified against the b5907 server.cpp), never as 200 + error text.
                 throw WhisperCliEngine.TranscriptionException(
                     "whisper-server returned HTTP ${response.statusCode()}: ${response.body().take(200)}",
                     httpStatus = response.statusCode(),

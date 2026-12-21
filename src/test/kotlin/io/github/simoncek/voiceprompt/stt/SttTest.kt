@@ -29,16 +29,16 @@ class WhisperRuntimeTest {
     fun `derives soname symlinks from versioned library names`() {
         val realFiles = listOf(
             "whisper-cli",
-            "libwhisper.so.1.9.5",
-            "libggml.so.0.26.0",
-            "libggml-base.so.0.26.0",
+            "libwhisper.so.1.9.6",
+            "libggml.so.1.0.0",
+            "libggml-base.so.1.0.0",
             "libggml-cpu-sse42.so",
         )
         assertEquals(
             mapOf(
-                "libwhisper.so.1" to "libwhisper.so.1.9.5",
-                "libggml.so.0" to "libggml.so.0.26.0",
-                "libggml-base.so.0" to "libggml-base.so.0.26.0",
+                "libwhisper.so.1" to "libwhisper.so.1.9.6",
+                "libggml.so.1" to "libggml.so.1.0.0",
+                "libggml-base.so.1" to "libggml-base.so.1.0.0",
             ),
             WhisperRuntime.sonameSymlinks(realFiles),
         )
@@ -52,7 +52,7 @@ class WhisperRuntimeTest {
 
 class WhisperCliEngineTest {
 
-    private val cli: Path = Paths.get("/opt/copilot-voice/runtime/b5454/linux-x64/whisper-cli")
+    private val cli: Path = Paths.get("/opt/voice-prompt/runtime/b5907/linux-x64/whisper-cli")
     private val model: Path = Paths.get("/home/user/.cache/models/ggml-base.en.bin")
 
     @Test
@@ -495,7 +495,7 @@ class TranscribeRuntimeResolveTest {
 
 class WhisperLanguageTest {
 
-    private val cli: Path = Paths.get("/opt/copilot-voice/runtime/b5454/linux-x64/whisper-cli")
+    private val cli: Path = Paths.get("/opt/voice-prompt/runtime/b5907/linux-x64/whisper-cli")
     private val model: Path = Paths.get("/home/user/.cache/models/ggml-base.en.bin")
 
     @Test
