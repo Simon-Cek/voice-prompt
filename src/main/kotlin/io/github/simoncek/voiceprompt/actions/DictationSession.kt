@@ -106,6 +106,25 @@ internal class TranscriptionHandle {
     var cancelRequested: Boolean = false
         private set
 
+    // Per-clip timing for the one-line log summary (DictationSession.logTiming, perf review
+    // task 1) — numbers only, never audio or transcript content. 0 / -1 = not measured.
+
+    /** Wall time of the recording: capture start to stop, in ms. */
+    @Volatile
+    var captureMs: Long = 0
+
+    /** Length of the captured audio, in ms. */
+    @Volatile
+    var audioMs: Long = 0
+
+    /** Engine inference (model resolution excluded), in ms. */
+    @Volatile
+    var inferMs: Long = 0
+
+    /** Delivery: deliverToChat entry to the sink settling, in ms; -1 = never delivered. */
+    @Volatile
+    var insertMs: Long = -1
+
     fun cancel() {
         cancelRequested = true
         indicator?.cancel()
@@ -139,6 +158,9 @@ class DictationSession : Disposable {
         it.onDeviceLost = { onMicLost() }
     }
     @Volatile private var keyWatcher: AWTEventListener? = null
+
+    /** Wall time (ms) the current recording's capture was started at; feeds the per-clip timing summary. */
+    @Volatile private var recordingWallMs = 0L
     /**
      * Test seam (pre-1.1.0 finding 4): substitutes the sink chain so a test can make
      * [deliverToChat]'s call throw. The default is the real chain.
@@ -418,6 +440,9 @@ class DictationSession : Disposable {
             return
         }
         val device = CopilotVoiceSettings.instance.inputDevice
+        // Per-clip timing (perf review task 1): the recording's wall time starts here — it
+        // includes the mic open, so the summary shows what the user actually waited through.
+        recordingWallMs = System.currentTimeMillis()
         val fellBack = try {
             capture.start(device)
             false
@@ -615,6 +640,9 @@ class DictationSession : Disposable {
         // here and released exactly once by whichever exit path takes it first
         // ([releaseTranscription]).
         val handle = claimTranscription()
+        // Per-clip timing for the summary line (perf review task 1): numbers only.
+        handle.captureMs = if (recordingWallMs > 0) System.currentTimeMillis() - recordingWallMs else 0
+        handle.audioMs = SpeechGate.durationMs(samples.size, sampleRate)
         try {
             // Pre-1.1.0 finding 5: createTempFile gives an atomically unique, owner-only
             // file — the old `copilot-voice-<millis>.wav` name could collide (two rapid
@@ -952,6 +980,7 @@ class DictationSession : Disposable {
                 // change. The key also scopes the blacklist checks in the engines.
                 val processingKey = GpuHealth.processingKey(CopilotVoiceSettings.instance.processingMode.name, threads())
                 GpuHealth.sync(processingKey)
+                val inferStartMs = System.currentTimeMillis()
                 val text = when (engine) {
                     SttEngine.WHISPER -> engineTranscribe?.invoke(wavFile, model, language, indicator)
                         ?: WhisperServerEngine.transcribe(
@@ -968,11 +997,12 @@ class DictationSession : Disposable {
                             processingKey = processingKey,
                         )
                 }
+                handle.inferMs = System.currentTimeMillis() - inferStartMs
                 log.info("transcribe done: len=${text.length} blank=${text.isBlank()}")
                 if (text.isBlank()) {
                     noSpeech(project)
                 } else {
-                    deliverTranscript?.invoke(project, text) ?: deliverToChat(project, text)
+                    deliverTranscript?.invoke(project, text) ?: deliverToChat(project, text, handle)
                 }
             } catch (t: Throwable) {
                 // Pre-1.1.0 finding 4: a cancellation — a user Cancel, a platform cancel, a
@@ -1059,7 +1089,8 @@ class DictationSession : Disposable {
         return if (set > 0) set else WhisperRuntime.defaultThreads()
     }
 
-    private fun deliverToChat(project: Project?, text: String) {
+    private fun deliverToChat(project: Project?, text: String, handle: TranscriptionHandle) {
+        val deliverStartMs = System.currentTimeMillis()
         ApplicationManager.getApplication().invokeLater {
             try {
                 log.info("deliverToChat on EDT: inserting ${text.length} chars")
@@ -1067,14 +1098,18 @@ class DictationSession : Disposable {
                 // showing (review #7) — so the result, and with it the balloon fallback, arrives
                 // through the callback.
                 chatSink.insert(project, text, autoSend = CopilotVoiceSettings.instance.autoSend) { result ->
+                    handle.insertMs = System.currentTimeMillis() - deliverStartMs
                     if (result.isSuccess) {
                         log.info("deliverToChat: sink insert succeeded")
                     } else {
                         log.warn("deliverToChat: all sinks failed (${CopilotVersion.describe()}) -> balloon", result.exceptionOrNull())
                         fallbackBalloon(project, text)
                     }
+                    logTiming(handle)
                 }
             } catch (t: Throwable) {
+                handle.insertMs = System.currentTimeMillis() - deliverStartMs
+                logTiming(handle)
                 // Pre-1.1.0 finding 4: an expected failure (a sink that throws) is warn, not
                 // error — on a release IDE an error log lights the red plugin-error indicator.
                 // The balloon below already tells the user.
@@ -1082,6 +1117,25 @@ class DictationSession : Disposable {
                 fallbackBalloon(project, text)
             }
         }
+    }
+
+    /**
+     * The one-line per-clip timing summary (perf review task 1): numbers only — never the
+     * transcript or any audio content (AGENTS.md rule 8). Logged when delivery settles — success
+     * or failure — so it covers the whole pipeline: recording wall time, audio length, engine
+     * inference and delivery. The backend is deliberately absent: the engines log it where it is
+     * decided (the whisper-server start key line, the transcribe-cli exit line), and carrying it
+     * here would mean changing the engines' return contract the test seams pin.
+     */
+    private fun logTiming(handle: TranscriptionHandle) {
+        val settings = CopilotVoiceSettings.instance
+        val engine = settings.engine
+        val model = if (engine == SttEngine.NEMOTRON) settings.nemotronModelName else settings.modelName
+        log.info(
+            "voice-prompt timing: capture=${handle.captureMs}ms audio=${handle.audioMs}ms " +
+                "infer=${handle.inferMs}ms insert=${handle.insertMs}ms model=$model " +
+                "engine=${engine.name.lowercase()} threads=${threads()}",
+        )
     }
 
     private fun fallbackBalloon(project: Project?, text: String) {
