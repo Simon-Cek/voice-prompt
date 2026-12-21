@@ -3,9 +3,10 @@
 **Purpose:** rebuild the bundled **transcribe.cpp** runtime (the Nemotron 3.5 ASR engine,
 `transcribe-cli` + `libtranscribe.so` + `libggml*.so`) that ships under
 `src/main/resources/transcribe/linux-x64/`. This is a *build* runbook for maintainers; the
-`windows_build.md` runbook is the Windows *verification* runbook for the whisper engine.
+Windows side is documented in `docs/transcribe-windows-build.md`.
 
-**Status:** linux-x64 built and smoke-tested 2026-12-21 (see §7). **win-x64 is still TODO** (§8).
+**Status:** linux-x64 built and smoke-tested 2026-12-21 (see §7). **win-x64 shipped 2026-12-21**
+(see `docs/transcribe-windows-build.md`; bundle commit `78cf344`).
 
 ---
 

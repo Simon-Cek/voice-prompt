@@ -249,7 +249,7 @@ different effective code). `isEnglishOnly` logic stays whisper-only (tiny.en has
 3. Commit binaries + the release `libtranscribe.so`/`libggml*.so`/`libggml-vulkan.*` under
    `src/main/resources/transcribe/<platform>/`, with a generated `SHA256SUMS` and a
    `TRANSCRIBE_VERSION.txt` (mirroring the whisper layout exactly).
-4. Document the build in a `transcribe_build.md` next to `windows_build.md` (upstream commit,
+4. Document the build in a `transcribe_build.md` (upstream commit,
    cmake flags, Vulkan SDK version, checksum regeneration steps).
 
 ## 7. Size estimates
@@ -326,7 +326,7 @@ dropdown mapping; `DictationSession.transcribeBody` branch; dispose wiring; bund
 **Phase 5 — verification.**
 `./gradlew test` + `buildPlugin`; sandbox run (`bin/ide-start.sh`) with a downloaded
 Q4_K_M model: dictation end-to-end, GPU→CPU fallback, cancel mid-utterance, language
-switching, model delete/re-download. Windows verification runbook per `windows_build.md`.
+switching, model delete/re-download. Windows verification per `docs/transcribe-windows-build.md`.
 
 ## 10. Open questions (decide during implementation)
 
