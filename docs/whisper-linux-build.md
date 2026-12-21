@@ -36,11 +36,14 @@ without one the Vulkan backend degrades quietly to CPU (same policy as the trans
 Ubuntu x64:
 
 ```bash
-sudo apt install cmake ninja-build g++ curl git glslc libvulkan-dev
+sudo apt install cmake ninja-build g++ curl git glslc libvulkan-dev spirv-headers
 ```
 
 (Or the full LunarG Vulkan SDK with `VULKAN_SDK` set — either way `glslc` must be resolvable,
-it compiles the SPIRV shaders into the Vulkan backend.)
+it compiles the SPIRV shaders into the Vulkan backend. `spirv-headers` is required by
+`find_package(SPIRV-Headers CONFIG)` in the Vulkan backend build **and** for the
+`<spirv/unified1/spirv.hpp>` include; `glslc`/`libvulkan-dev` do not pull it in — verified
+2026-12-21 on a host that had both and still failed to configure without it.)
 
 ## 3. Build `libggml-vulkan.so` from the pinned commit
 
@@ -102,6 +105,11 @@ done
 if ! command -v glslc >/dev/null 2>&1 && [ -z "${VULKAN_SDK:-}" ]; then
   echo "MISSING: glslc / VULKAN_SDK (needed for the Vulkan shaders)"
   echo "  fix: sudo apt install glslc libvulkan-dev   (or install the LunarG Vulkan SDK)"
+  exit 1
+fi
+if [ -z "${VULKAN_SDK:-}" ] && [ ! -f /usr/include/spirv/unified1/spirv.hpp ]; then
+  echo "MISSING: spirv-headers (the Vulkan backend build needs SPIRV-Headers)"
+  echo "  fix: sudo apt install spirv-headers"
   exit 1
 fi
 
@@ -181,11 +189,17 @@ change is needed.
 - Set `src/main/resources/whisper/WHISPER_VERSION.txt` to `b5907`. The version bump orphans the
   old `runtime/b5454/` tree — users re-extract exactly once on next launch (by design; the
   `.validated` marker carries the manifest hash, review N21).
-- The **win-x64 lines must be updated in the same commit**: one version string keys both
-  platforms' runtime dirs. The Windows bundle comes from the official `whisper-bin-x64.zip`
-  (SHA-256 `ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b` — 14 of the 15
-  files) plus a `ggml-vulkan.dll` rebuilt from the same commit with MSVC/Ninja/Vulkan SDK using
-  the §3 flags (15 files total).
+- **win-x64 upgrade DEFERRED (2026-12-21)**: the Windows bundle stays on b5454/v1.9.5 for this
+  release — rebuilding `ggml-vulkan.dll` with MSVC on Windows was judged not worth the time.
+  This is safe to ship: extraction is per-platform and checksum-driven, so Windows extracts the
+  untouched, fully consistent b5454 DLL set under `runtime/b5907/win-x64/` (every win hash still
+  matches; the tree re-extracts once, exactly like the Linux side). **Never** mix the old
+  `ggml-vulkan.dll` with a b5907 `ggml.dll` though — the ggml `0.26.0` → `1.0.0` ABI break makes
+  that combination a crash risk; the win half moves as a whole or not at all.
+- Picking the win half up later: the official `whisper-bin-x64.zip` (SHA-256
+  `ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b` — 14 of the 15 files) plus
+  a `ggml-vulkan.dll` rebuilt from commit `5eaee0c` with MSVC/Ninja/Vulkan SDK using the §3 flags
+  (15 files total), then replace all 15 `win-x64/` manifest lines in the same commit.
 
 ## 7. Post-integration verification
 

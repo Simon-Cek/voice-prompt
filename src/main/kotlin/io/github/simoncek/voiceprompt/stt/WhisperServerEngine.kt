@@ -55,7 +55,7 @@ import java.util.concurrent.TimeUnit
  * a cancelled or aborted start never sets the [STARTUP_BACKOFF_MS] backoff — only a real
  * failure (the process died, the wait timed out) does.
  *
- * Protocol (whisper.cpp v1.9.5 server, verified against the bundled build): multipart/form-data
+ * Protocol (whisper.cpp v1.9.5 server, re-verified against the b5907/v1.9.6 server): multipart/form-data
  * `POST /inference` with a `file` part (the WAV) plus text fields (`response_format=text`,
  * `no_timestamps=true`, `suppress_nst=true`, `language`); the body is the transcript. `GET
  * /health` returns 200 `{"status":"ok"}` once the model is loaded. Closing the connection aborts

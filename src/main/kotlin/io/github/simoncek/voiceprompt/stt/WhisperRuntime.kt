@@ -118,12 +118,13 @@ object WhisperRuntime {
         sums.keys.all { Files.isRegularFile(target.resolve(it)) }
 
     /**
-     * The pinned whisper.cpp build (e.g. `b5454`); it also keys the runtime dir
+     * The pinned whisper.cpp build (e.g. `b5907`); it also keys the runtime dir
      * (`<home>/runtime/<version>/<platform>`), so changing it orphans every user's extracted runtime.
      *
-     * Verified (Hyg): `b5454` and `v1.9.5` are two tags of the *same* upstream whisper.cpp release
-     * (both published 2026-10-06), and the bundled `libwhisper.so.1.9.5` soname reports the latter.
-     * The pin is therefore correct as-is — do not "fix" it to the soname.
+     * The pin is the upstream release *tag*, not a library soname: `b5907` (commit 5eaee0c,
+     * 2026-11-20) ships `libwhisper.so.1.9.6` / `libggml.so.1.0.0`, whose sonames report the
+     * library versions — the same tag-vs-soname split as the old `b5454` ≡ v1.9.5 bundle.
+     * Do not "fix" the pin to a soname.
      */
     private fun readVersion(): String =
         javaClass.classLoader.getResource("whisper/WHISPER_VERSION.txt")?.let { url ->
@@ -248,7 +249,7 @@ object WhisperRuntime {
 
     /**
      * The bundled whisper-server (review P2) for this platform, or null when the platform bundle
-     * ships no server binary. Both bundled builds (b5454) ship one — the Windows .exe was added
+     * ships no server binary. Both bundled platform builds ship one — the Windows .exe was added
      * by review N10 from the same upstream release the rest of the bundle came from. The binary
      * is part of the checksum-verified runtime, so resolving it also guarantees the libraries it
      * links are extracted next to it.
