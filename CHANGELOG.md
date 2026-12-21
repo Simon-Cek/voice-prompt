@@ -2,7 +2,19 @@
 
 # Voice Prompt Changelog
 
-## [Unreleased]
+## [1.2.0] - 2026-12-21
+
+### Added
+
+- **A second transcription engine: NVIDIA Nemotron 3.5 ASR.** Settings | Tools | Voice Prompt gains an Engine dropdown: the bundled Whisper engine (the default), or Nemotron 3.5 via transcribe.cpp. Nemotron is multilingual — 32 production locales plus automatic detection — and writes native punctuation and capitalization instead of relying on post-processing. Its models download on demand from a pinned commit of the `handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf` Hugging Face repository and are verified against SHA-256 checksums bundled with the plugin, exactly like the Whisper models: Q4_K_M (496 MB, recommended balance) or Q8_0 (751 MB, highest quality). The transcribe.cpp runtime (v0.6.0) is bundled for Windows and Linux. Each engine remembers its own model and language selection, and Nemotron rides the same GPU→CPU fallback and timeout/cancel handling as Whisper.
+
+### Changed
+
+- **Whisper runtime upgraded to b5907 (v1.9.6).** The Windows and Linux bundles both move from whisper.cpp b5454/v1.9.5 to b5907/v1.9.6, with the Vulkan backends rebuilt from the same upstream commit. The new runtime extracts once into its own versioned folder on the first dictation after the update; the old copy stays on disk and can be deleted.
+
+### Fixed
+
+- **Dictated text now reaches the chat input you can see.** Since GitHub Copilot 1.22 the chat can live in the Agent Threads tool window or an editor tab instead of the "GitHub Copilot Chat" tool window, so the previous input scan only found hidden copies of the composer and your words landed where you couldn't see them. Voice Prompt now resolves the live composer through Copilot's own session API — the same route its "prefill the input" feature uses — so text appears in the input you're looking at, falling back to the tool-window scan when that route isn't available.
 
 ## [1.1.1] - 2026-12-14
 

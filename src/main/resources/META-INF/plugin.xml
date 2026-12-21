@@ -7,14 +7,16 @@
         <p>
           <b>Voice Prompt</b> adds <b>voice input to GitHub Copilot Chat in IntelliJ IDEA</b>. Hold a key,
           speak your prompt, and the text appears in the chat input, ready to review and send.
-          Transcription runs <b>fully on your computer</b> with a bundled Whisper engine, and a small speech
-          model is included, so it works right after installation, with <b>no download and no account</b>.
+          Transcription runs <b>fully on your computer</b> with one of two local engines — the bundled
+          Whisper engine, or NVIDIA Nemotron 3.5 ASR. The Whisper engine ships with a small speech model
+          included, so it works right after installation, with <b>no download and no account</b>.
           That makes it a good fit for locked-down corporate laptops.
         </p>
 
         <h2>Highlights</h2>
         <ul>
           <li><b>Works out of the box.</b> The Whisper engine and the Tiny model are part of the plugin. Install it, pick your microphone and start speaking.</li>
+          <li><b>Two engines.</b> Prefer more languages or native punctuation? Switch to NVIDIA Nemotron 3.5 ASR (32 locales, automatic detection) in settings — it downloads its model once, then also works offline.</li>
           <li><b>Offline and private.</b> Your voice is transcribed on your machine and never uploaded.</li>
           <li><b>Built for Copilot Chat.</b> Speak long, detailed prompts instead of typing them. The text is placed straight into the Copilot Chat input for you to read and edit, even if your cursor is still in the editor. By default nothing is sent until you send it.</li>
           <li><b>Windows and Linux.</b> Supports Windows 10/11 and Linux, both 64-bit (x64). Verified on Ubuntu Linux with PipeWire and Windows 11.</li>
@@ -23,7 +25,8 @@
         <h2>Features</h2>
         <ul>
           <li><b>Push-to-talk or tap-to-start/stop.</b> Hold the shortcut to speak, or tap once to start and again to stop. The default shortcut is <code>Alt+Shift+Z</code>, and you can change it in <em>Settings | Keymap</em>.</li>
-          <li><b>Five speech models to choose from.</b> Start with the bundled one, and download a more accurate model if you want it:
+          <li><b>Two transcription engines.</b> <em>Settings | Tools | Voice Prompt</em> offers the bundled Whisper engine (whisper.cpp — the default) and NVIDIA Nemotron 3.5 ASR (transcribe.cpp). Nemotron is multilingual and writes native punctuation and capitalization; its models (Q4_K_M, 496 MB — recommended; or Q8_0, 751 MB — highest quality) download on demand and are checksum-verified like the Whisper models. Each engine remembers its own model selection.</li>
+          <li><b>Five Whisper speech models to choose from.</b> Start with the bundled one, and download a more accurate model if you want it:
             <ul>
               <li><b>Tiny</b> (English, 75 MB): bundled, the fastest, and the least accurate.</li>
               <li><b>Base</b> (English, 142 MB): quick and fairly accurate.</li>
@@ -32,8 +35,8 @@
               <li><b>Large v3 Turbo</b> (multilingual, about 1.6 GB): the most accurate, and slower.</li>
             </ul>
           </li>
-          <li><b>Language selection.</b> Choose the language you speak when a multilingual model is active. English-only models don't need it, and the setting tells you why it is unavailable.</li>
-          <li><b>CPU or GPU.</b> Automatic mode picks what works on your machine. You can also choose CPU only or GPU (Vulkan), and set the number of CPU threads to balance speed and load. If the GPU fails, the plugin remembers and falls back to the CPU on the next utterance instead of crashing and restarting.</li>
+          <li><b>Language selection.</b> Choose the language you speak when a multilingual model is active — the Whisper multilingual models, or one of Nemotron's 32 locales (plus automatic detection). English-only models don't need it, and the setting tells you why it is unavailable.</li>
+          <li><b>CPU or GPU.</b> Automatic mode picks what works on your machine. You can also choose CPU only or GPU (Vulkan), and set the number of CPU threads to balance speed and load. If the GPU fails, the plugin remembers and falls back to the CPU on the next utterance instead of crashing and restarting. Both engines share this safety net.</li>
           <li><b>Microphone test.</b> Pick your input device and check it with a live level meter before you start dictating.</li>
           <li><b>Opt-in keep-ready microphone.</b> Keep the capture line open between clips (off by default) so the next clip starts without re-opening the microphone.</li>
           <li><b>Status bar indicator.</b> The dictation phase — idle, recording, transcribing — is shown in the status bar with an icon and text, in Light, Dark and High Contrast.</li>
@@ -57,11 +60,12 @@
         <h2>Offline use and downloads</h2>
         <p>
           Dictation with the bundled model needs <b>no internet connection at all</b>. Internet access is only used
-          if you choose to download one of the larger models from the settings page, and after the download that
-          model also works offline. Larger models come from a pinned commit of the whisper.cpp repository on
-          Hugging Face (ggerganov/whisper.cpp) and are verified against SHA-256 checksums bundled with the
-          plugin — a download without a known checksum is refused before it starts, and an interrupted download
-          keeps its progress and resumes when you retry. If your network
+          if you choose to download a larger model — a Whisper model or a Nemotron 3.5 quant — from the settings
+          page, and after the download that model also works offline. Downloads come from pinned commits on
+          Hugging Face (ggerganov/whisper.cpp for the Whisper models,
+          handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf for Nemotron) and are verified against SHA-256
+          checksums bundled with the plugin — a download without a known checksum is refused before it starts,
+          and an interrupted download keeps its progress and resumes when you retry. If your network
           blocks huggingface.co, the bundled Tiny model still works.
         </p>
 
@@ -92,9 +96,11 @@
         <p>
           <small>
             This plugin is an independent project. It is not affiliated with, endorsed by, or sponsored by
-            GitHub, Inc., Microsoft, OpenAI or JetBrains. GitHub and GitHub Copilot are trademarks of GitHub, Inc.
+            GitHub, Inc., Microsoft, OpenAI, NVIDIA or JetBrains. GitHub and GitHub Copilot are trademarks of GitHub, Inc.
             Whisper is a speech recognition model released by OpenAI. Voice Prompt is licensed under Apache 2.0.
             It bundles whisper.cpp, transcribe.cpp and ggml (all MIT) and MIT-licensed OpenAI Whisper model weights.
+            The NVIDIA Nemotron 3.5 ASR model (downloaded on demand, not bundled) is released by NVIDIA under the
+            OpenMDW-1.1 license.
           </small>
         </p>
     ]]></description>
