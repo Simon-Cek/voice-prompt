@@ -189,17 +189,16 @@ change is needed.
 - Set `src/main/resources/whisper/WHISPER_VERSION.txt` to `b5907`. The version bump orphans the
   old `runtime/b5454/` tree — users re-extract exactly once on next launch (by design; the
   `.validated` marker carries the manifest hash, review N21).
-- **win-x64 upgrade DEFERRED (2026-12-21)**: the Windows bundle stays on b5454/v1.9.5 for this
-  release — rebuilding `ggml-vulkan.dll` with MSVC on Windows was judged not worth the time.
-  This is safe to ship: extraction is per-platform and checksum-driven, so Windows extracts the
-  untouched, fully consistent b5454 DLL set under `runtime/b5907/win-x64/` (every win hash still
-  matches; the tree re-extracts once, exactly like the Linux side). **Never** mix the old
-  `ggml-vulkan.dll` with a b5907 `ggml.dll` though — the ggml `0.26.0` → `1.0.0` ABI break makes
-  that combination a crash risk; the win half moves as a whole or not at all.
-- Picking the win half up later: the official `whisper-bin-x64.zip` (SHA-256
+- **win-x64 upgraded to b5907 (2026-12-21)**: the Windows half landed in the follow-up commit —
+  the official `whisper-bin-x64.zip` (SHA-256
   `ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b` — 14 of the 15 files) plus
   a `ggml-vulkan.dll` rebuilt from commit `5eaee0c` with MSVC/Ninja/Vulkan SDK using the §3 flags
-  (15 files total), then replace all 15 `win-x64/` manifest lines in the same commit.
+  (15 files total); all 15 `win-x64/` manifest lines were replaced in the same commit. Both
+  platforms now ship the same upstream release under `runtime/b5907/`. Full recipe:
+  `docs/whisper-windows-build.md`.
+- **Never** mix a `ggml-vulkan.dll` with a `ggml.dll`/`ggml-base` from a different release — the
+  ggml `0.26.0` → `1.0.0` ABI break between b5454 and b5907 makes a mixed tree a crash risk; a
+  platform's bundle moves as a whole or not at all.
 
 ## 7. Post-integration verification
 

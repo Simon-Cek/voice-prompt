@@ -9,10 +9,9 @@ import java.security.MessageDigest
 /**
  * Review N10: the win-x64 bundle shipped whisper-cli.exe but no whisper-server.exe, so on
  * Windows every dictation spawned a fresh CLI (model reload and Vulkan init per utterance) and
- * the warm-server path (P2) was silently unavailable. The .exe is now bundled from the same
- * upstream b5454 release the rest of the bundle came from (every shared file is hash-identical)
- * and is listed in SHA256SUMS, so the checksum-verified extraction covers it like everything
- * else.
+ * the warm-server path (P2) was silently unavailable. The .exe is bundled from the same
+ * upstream release the rest of the bundle came from and is listed in SHA256SUMS, so the
+ * checksum-verified extraction covers it like everything else.
  *
  * A static check on the classpath bundle: no binary is executed, no network, no timing.
  */

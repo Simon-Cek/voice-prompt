@@ -189,7 +189,7 @@ class WhisperCliEngine {
             "-l", language,
             // Suppress whisper's non-speech tokens like "(music)" on silence/noise (issue #8);
             // the HALLUCINATION_PHRASES blocklist in normalizeTranscript() is the backstop.
-            // Verified present in the bundled whisper-cli (build b5454).
+            // Verified present in the bundled whisper-cli (build b5907).
             "--suppress-nst",
         )
         // whisper.cpp defaults to just 4 threads; pass -t only when a concrete count is resolved.
