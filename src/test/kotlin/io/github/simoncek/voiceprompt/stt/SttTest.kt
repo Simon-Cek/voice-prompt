@@ -322,6 +322,173 @@ class WhisperRuntimeResolveTest {
     }
 }
 
+/**
+ * Extraction/validation tests for the transcribe.cpp runtime bundle, mirroring
+ * [WhisperRuntimeResolveTest]: the marker fast path, deleted-file restore, legacy-marker and
+ * foreign-manifest revalidation, and concurrent-resolution serialization, all driven against the
+ * real bundled `transcribe/` resources into a temp dir.
+ */
+class TranscribeRuntimeResolveTest {
+
+    companion object {
+        private val platformDir: String = when {
+            SystemInfo.isWindows -> "win-x64"
+            SystemInfo.isLinux -> "linux-x64"
+            else -> "unsupported"
+        }
+
+        private val version: String =
+            javaClass.classLoader.getResource("transcribe/TRANSCRIBE_VERSION.txt")
+                ?.readText()?.trim()
+                ?: error("transcribe/TRANSCRIBE_VERSION.txt is missing from the test classpath")
+
+        /** Shared by most tests: extracted once per test class, then mutated per scenario. */
+        private val sharedTarget: Path by lazy {
+            val dir = Files.createTempDirectory("transcribe-runtime-test")
+            dir.toFile().deleteOnExit()
+            dir
+        }
+    }
+
+    private fun resolved(): Path =
+        TranscribeRuntime.ensureRuntime(sharedTarget, platformDir).cli
+
+    /** The platform's file → checksum map from the bundled `transcribe/SHA256SUMS`. */
+    private fun platformSums(): Map<String, String> =
+        javaClass.classLoader.getResourceAsStream("transcribe/SHA256SUMS")!!
+            .bufferedReader().use { reader ->
+                reader.lineSequence()
+                    .map { it.trim().split(Regex("\\s+"), limit = 2) }
+                    .filter { it.size == 2 && it[1].startsWith("$platformDir/") }
+                    .map { it[1].removePrefix("$platformDir/") to it[0].lowercase() }
+                    .toList()
+                    .associate { it }
+            }
+
+    /** The first bundled file other than the CLI, with its manifest checksum. */
+    private fun sacrificialFile(): Pair<Path, String> {
+        val entries = javaClass.classLoader.getResourceAsStream("transcribe/SHA256SUMS")!!
+            .bufferedReader().use { reader ->
+                reader.lineSequence()
+                    .map { it.trim().split(Regex("\\s+"), limit = 2) }
+                    .filter { it.size == 2 && it[1].startsWith("$platformDir/") }
+                    .map { it[1].removePrefix("$platformDir/") to it[0].lowercase() }
+                    .toList()
+            }
+        val (name, sha) = entries.first {
+            !it.first.equals("transcribe-cli", ignoreCase = true) && !it.first.endsWith(".exe")
+        }
+        return sharedTarget.resolve(name) to sha
+    }
+
+    @Test
+    fun `resolves the runtime and writes the manifest marker`() {
+        Assume.assumeTrue("supported platform", platformDir != "unsupported")
+        val cli = resolved()
+        assertTrue("transcribe-cli must exist after resolution", Files.isRegularFile(cli))
+        if (!SystemInfo.isWindows) {
+            val perms = Files.getPosixFilePermissions(cli)
+            assertTrue("transcribe-cli must be executable", perms.contains(PosixFilePermission.OWNER_EXECUTE))
+        }
+        val marker = sharedTarget.resolve(".validated")
+        assertTrue("the validation marker must exist after resolution", Files.isRegularFile(marker))
+        assertEquals(
+            "the marker must carry the hash of the checksum manifest",
+            TranscribeRuntime.markerContent(platformSums()),
+            Files.readString(marker).trim(),
+        )
+    }
+
+    @Test
+    fun `does not re-hash when the marker and all files are present`() {
+        Assume.assumeTrue("supported platform", platformDir != "unsupported")
+        resolved() // extract (or reuse) the shared runtime
+        val (file, expected) = sacrificialFile()
+        // Corrupt the file in place: name and presence survive, only the checksum is wrong.
+        Files.write(file, byteArrayOf(1, 2), StandardOpenOption.APPEND)
+        assertTrue("precondition: the file is now corrupt", TranscribeRuntime.sha256(file) != expected)
+        resolved()
+        // The marker fast path must NOT detect the corruption — that would mean it re-hashed.
+        assertTrue(
+            "a corrupt-but-present file must not be re-extracted (no re-hash on the fast path)",
+            TranscribeRuntime.sha256(file) != expected,
+        )
+    }
+
+    @Test
+    fun `restores a deleted file on the next resolution`() {
+        Assume.assumeTrue("supported platform", platformDir != "unsupported")
+        resolved()
+        val (file, expected) = sacrificialFile()
+        Files.deleteIfExists(file)
+        resolved()
+        assertTrue("a deleted file must be restored", Files.isRegularFile(file))
+        assertEquals("the restored file must match the manifest", expected, TranscribeRuntime.sha256(file))
+    }
+
+    @Test
+    fun `a legacy version marker is revalidated and rewritten`() {
+        Assume.assumeTrue("supported platform", platformDir != "unsupported")
+        resolved()
+        val marker = sharedTarget.resolve(".validated")
+        // A bare-version marker (the pre-N21 whisper format) must no longer be trusted: the marker
+        // fast path fails, the runtime is revalidated, and the marker is rewritten.
+        Files.writeString(marker, version)
+        resolved()
+        assertEquals(
+            "the legacy version marker must be rewritten with the manifest hash",
+            TranscribeRuntime.markerContent(platformSums()),
+            Files.readString(marker).trim(),
+        )
+    }
+
+    @Test
+    fun `a marker from a different bundle is revalidated and rewritten`() {
+        Assume.assumeTrue("supported platform", platformDir != "unsupported")
+        resolved()
+        val marker = sharedTarget.resolve(".validated")
+        // A rebuild that ships different binaries under the same version must be detected: the
+        // manifest hash differs, so the marker must not be accepted.
+        val otherManifest = platformSums().toMutableMap().apply { put("transcribe-cli", "deadbeef") }
+        Files.writeString(marker, TranscribeRuntime.markerContent(otherManifest))
+        resolved()
+        assertEquals(
+            "a marker for a different manifest must be rewritten",
+            TranscribeRuntime.markerContent(platformSums()),
+            Files.readString(marker).trim(),
+        )
+    }
+
+    @Test
+    fun `concurrent resolutions are serialized and agree`() {
+        Assume.assumeTrue("supported platform", platformDir != "unsupported")
+        val dir = Files.createTempDirectory("transcribe-runtime-concurrency")
+        dir.toFile().deleteOnExit()
+        val results = Collections.synchronizedList(mutableListOf<Path>())
+        val errors = Collections.synchronizedList(mutableListOf<Throwable>())
+        val executor = Executors.newFixedThreadPool(8)
+        try {
+            val futures = (1..8).map {
+                executor.submit {
+                    results.add(TranscribeRuntime.ensureRuntime(dir, platformDir).cli)
+                }
+            }
+            futures.forEach { future ->
+                try {
+                    future.get()
+                } catch (t: Throwable) {
+                    errors.add(t)
+                }
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+        assertTrue("no thread may fail: $errors", errors.isEmpty())
+        assertEquals("every thread must resolve the same CLI", 1, results.toSet().size)
+        assertTrue("the marker must be valid afterwards", Files.isRegularFile(dir.resolve(".validated")))
+    }
+}
+
 class WhisperLanguageTest {
 
     private val cli: Path = Paths.get("/opt/copilot-voice/runtime/b5454/linux-x64/whisper-cli")

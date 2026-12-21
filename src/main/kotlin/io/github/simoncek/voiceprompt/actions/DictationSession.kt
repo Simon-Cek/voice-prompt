@@ -25,12 +25,16 @@ import io.github.simoncek.voiceprompt.audio.WavFile
 import io.github.simoncek.voiceprompt.settings.CopilotVoiceSettings
 import io.github.simoncek.voiceprompt.settings.ProcessingMode
 import io.github.simoncek.voiceprompt.settings.RecordingMode
+import io.github.simoncek.voiceprompt.settings.SttEngine
 import io.github.simoncek.voiceprompt.sink.ChatSinkChain
 import io.github.simoncek.voiceprompt.sink.CopilotVersion
 import io.github.simoncek.voiceprompt.state.DictationStatus
 import io.github.simoncek.voiceprompt.state.derivePhase
 import io.github.simoncek.voiceprompt.stt.GpuHealth
 import io.github.simoncek.voiceprompt.stt.ModelManager
+import io.github.simoncek.voiceprompt.stt.NemotronModelManager
+import io.github.simoncek.voiceprompt.stt.TranscribeCliEngine
+import io.github.simoncek.voiceprompt.stt.TranscribeRuntime
 import io.github.simoncek.voiceprompt.stt.WhisperCliEngine
 import io.github.simoncek.voiceprompt.stt.WhisperLanguage
 import io.github.simoncek.voiceprompt.stt.WhisperRuntime
@@ -875,15 +879,25 @@ class DictationSession : Disposable {
             }
             locked = true
             indicator.checkCanceled()
-            val requestedModelId = CopilotVoiceSettings.instance.modelName
-            // Review P4: resolve the model here, off the EDT — it is disk I/O, and on first
-            // use restoring the bundled model copies and checksums a ~75 MB file. (This used
-            // to run on the calling thread, in `stop()`'s path, despite the comment claiming
-            // otherwise.)
-            val resolved = ModelManager.resolveActive(null, requestedModelId)
+            val engine = CopilotVoiceSettings.instance.engine
+            val requestedModelId: String
+            val resolved: Path?
+            if (engine == SttEngine.NEMOTRON) {
+                // Nemotron: no bundled model to extract or fall back to — the selected quant must
+                // have been downloaded beforehand (Settings → Speech model).
+                requestedModelId = CopilotVoiceSettings.instance.nemotronModelName
+                resolved = NemotronModelManager.resolveActive(null, requestedModelId)
+            } else {
+                requestedModelId = CopilotVoiceSettings.instance.modelName
+                // Review P4: resolve the model here, off the EDT — it is disk I/O, and on first
+                // use restoring the bundled model copies and checksums a ~75 MB file. (This used
+                // to run on the calling thread, in `stop()`'s path, despite the comment claiming
+                // otherwise.)
+                resolved = ModelManager.resolveActive(null, requestedModelId)
+            }
             var model = resolved
             var activeModelId = requestedModelId
-            if (model == null) {
+            if (model == null && engine == SttEngine.WHISPER) {
                 if (requestedModelId == ModelManager.BUNDLED_MODEL) {
                     // The selected model is the bundled one but hasn't been extracted to disk
                     // yet (fresh install): extract it. This is the expected first-use path, not
@@ -907,10 +921,15 @@ class DictationSession : Disposable {
                 }
             }
             if (model == null) {
-                log.warn("no active model found; modelsDir=${ModelManager.modelsDir()}")
+                val modelsDir = when (engine) {
+                    SttEngine.WHISPER -> ModelManager.modelsDir()
+                    SttEngine.NEMOTRON -> NemotronModelManager.modelsDir()
+                }
+                log.warn("no active model found; modelsDir=$modelsDir")
                 notify(
                     project,
-                    VoiceBundle.message("notification.no.model", ModelManager.modelsDir()),
+                    if (engine == SttEngine.NEMOTRON) VoiceBundle["notification.no.nemotron.model"]
+                    else VoiceBundle.message("notification.no.model", modelsDir),
                     NotificationType.WARNING,
                     openSettingsAction(project),
                 )
@@ -920,20 +939,35 @@ class DictationSession : Disposable {
             }
             try {
                 log.info("transcribe starting: model=$model wav=${wavFile.absolutePath}")
-                val language = if (ModelManager.isEnglishOnly(activeModelId)) WhisperLanguage.ENGLISH.code else CopilotVoiceSettings.instance.language
+                // The English-only lock is whisper-specific (its tiny/base/small `.en` models ship
+                // without auto-detect); every Nemotron model is multilingual.
+                val language = if (engine == SttEngine.WHISPER && ModelManager.isEnglishOnly(activeModelId)) {
+                    WhisperLanguage.ENGLISH.code
+                } else {
+                    CopilotVoiceSettings.instance.language
+                }
                 // Review N9: the confirmed-GPU-failure blacklist is scoped to the current
                 // Processing settings — the user moving the Processing dropdown or the thread
                 // count is a deliberate "try the GPU again", so [GpuHealth.sync] clears it on a
                 // change. The key also scopes the blacklist checks in the engines.
                 val processingKey = GpuHealth.processingKey(CopilotVoiceSettings.instance.processingMode.name, threads())
                 GpuHealth.sync(processingKey)
-                val text = engineTranscribe?.invoke(wavFile, model, language, indicator)
-                    ?: WhisperServerEngine.transcribe(
-                        wavFile, model,
-                        language = language, useGpu = useGpu(), threads = threads(),
-                        indicator = indicator,
-                        processingKey = processingKey,
-                    )
+                val text = when (engine) {
+                    SttEngine.WHISPER -> engineTranscribe?.invoke(wavFile, model, language, indicator)
+                        ?: WhisperServerEngine.transcribe(
+                            wavFile, model,
+                            language = language, useGpu = useGpu(), threads = threads(),
+                            indicator = indicator,
+                            processingKey = processingKey,
+                        )
+                    SttEngine.NEMOTRON -> nemotronTranscribe?.invoke(wavFile, model, language, indicator)
+                        ?: TranscribeCliEngine().transcribe(
+                            wavFile, model,
+                            language = language, useGpu = useGpu(), threads = threads(),
+                            indicator = indicator,
+                            processingKey = processingKey,
+                        )
+                }
                 log.info("transcribe done: len=${text.length} blank=${text.isBlank()}")
                 if (text.isBlank()) {
                     noSpeech(project)
@@ -992,6 +1026,13 @@ class DictationSession : Disposable {
     internal var engineTranscribe: ((wavFile: File, model: Path, language: String, indicator: ProgressIndicator) -> String)? = null
 
     /**
+     * Test seam for [transcribeBody]'s Nemotron branch (§5.1 of the Nemotron plan): substitutes
+     * [TranscribeCliEngine.transcribe] so tests can drive the Nemotron path without a model, a
+     * binary or a ~500 MB GGUF. Null (the default) = the real CLI-per-utterance path.
+     */
+    internal var nemotronTranscribe: ((wavFile: File, model: Path, language: String, indicator: ProgressIndicator) -> String)? = null
+
+    /**
      * Test seam for [transcribeBody] (review P5): substitutes [deliverToChat] so the
      * concurrency test can record delivery order without a Copilot tool window.
      * Null (the default) = the real sink chain + balloon fallback.
@@ -1003,13 +1044,16 @@ class DictationSession : Disposable {
         val mode = CopilotVoiceSettings.instance.processingMode
         return when (mode) {
             ProcessingMode.CPU -> false
-            // GPU by default in whisper.cpp; we only opt out (CPU) when the user chose CPU or
-            // no Vulkan backend is bundled for this platform.
-            ProcessingMode.GPU, ProcessingMode.AUTOMATIC -> WhisperRuntime.gpuBackendAvailable()
+            // GPU by default; we only opt out (CPU) when the user chose CPU or the active engine
+            // bundles no Vulkan backend for this platform.
+            ProcessingMode.GPU, ProcessingMode.AUTOMATIC -> when (CopilotVoiceSettings.instance.engine) {
+                SttEngine.WHISPER -> WhisperRuntime.gpuBackendAvailable()
+                SttEngine.NEMOTRON -> TranscribeRuntime.gpuBackendAvailable()
+            }
         }
     }
 
-    /** CPU threads for whisper: the user's setting, or half the logical processor count. */
+    /** CPU threads for the active engine: the user's setting, or half the logical processor count. */
     private fun threads(): Int {
         val set = CopilotVoiceSettings.instance.threads
         return if (set > 0) set else WhisperRuntime.defaultThreads()
@@ -1082,7 +1126,7 @@ class DictationSession : Disposable {
      *  - the AWT key watcher — while installed it pins the plugin class loader,
      *  - the audio capture line (an in-flight recording is discarded) and any pending
      *    "keep microphone ready" close plus its daemon executor (review #11, item 4),
-     *  - any whisper-cli process still running,
+     *  - any whisper-cli or transcribe-cli process still running,
      *  - the long-lived whisper-server and the beep executor's daemon thread (review N13).
      *
      * Called by the platform on IDE shutdown and on dynamic plugin unload. Idempotent — it must
@@ -1099,6 +1143,9 @@ class DictationSession : Disposable {
         runCatching { capture.release() }
             .onFailure { log.warn("failed to release the audio capture resources on dispose", it) }
         WhisperCliEngine.killActiveProcesses()
+        // The Nemotron CLI runs per utterance (there is no server); kill any in-flight run the
+        // same way, so it cannot outlive the plugin.
+        TranscribeCliEngine.killActiveProcesses()
         // The long-lived whisper-server (review P2) outlives any single utterance, so it gets an
         // explicit stop here as well — otherwise it would outlive the plugin (review #6).
         WhisperServerEngine.shutdown()

@@ -1,6 +1,7 @@
 package io.github.simoncek.voiceprompt.settings
 
 import io.github.simoncek.voiceprompt.stt.ModelManager
+import io.github.simoncek.voiceprompt.stt.NemotronModelManager
 import io.github.simoncek.voiceprompt.stt.WhisperLanguage
 import io.github.simoncek.voiceprompt.stt.WhisperRuntime
 import com.intellij.openapi.application.ApplicationManager
@@ -19,8 +20,16 @@ class CopilotVoiceSettings : PersistentStateComponent<CopilotVoiceSettings.State
         var soundEnabled: Boolean = true
         /** Name of the selected capture device, or null for the system default microphone. */
         var inputDevice: String? = null
-        /** Selected Whisper model id (e.g. "base.en"). */
+        /** Selected Whisper model id (e.g. "base.en"); only used when [engine] = [SttEngine.WHISPER]. */
         var modelName: String = ModelManager.DEFAULT_MODEL
+        /** Which STT engine transcribes dictation (§5.1 of the Nemotron plan); Whisper is the default. */
+        var engine: SttEngine = SttEngine.WHISPER
+        /**
+         * Selected Nemotron model id (e.g. "nemotron-q4_k_m"); only used when [engine] =
+         * [SttEngine.NEMOTRON]. Kept separate from [modelName] so switching engines never leaves an
+         * invalid selection behind — each engine remembers its own model.
+         */
+        var nemotronModelName: String = NemotronModelManager.DEFAULT_MODEL
         /** How to run inference: Automatic / CPU / GPU. */
         var processingMode: ProcessingMode = ProcessingMode.AUTOMATIC
         /** Language for whisper; "auto" = auto-detect (see WhisperLanguage). */
@@ -68,6 +77,18 @@ class CopilotVoiceSettings : PersistentStateComponent<CopilotVoiceSettings.State
         get() = state.modelName
         set(value) {
             state.modelName = value
+        }
+
+    var engine: SttEngine
+        get() = state.engine
+        set(value) {
+            state.engine = value
+        }
+
+    var nemotronModelName: String
+        get() = state.nemotronModelName
+        set(value) {
+            state.nemotronModelName = value
         }
 
     var processingMode: ProcessingMode

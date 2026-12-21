@@ -2,6 +2,7 @@ package io.github.simoncek.voiceprompt.download
 
 import io.github.simoncek.voiceprompt.VoiceBundle
 import io.github.simoncek.voiceprompt.stt.ModelManager
+import io.github.simoncek.voiceprompt.stt.NemotronModelManager
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -103,9 +104,16 @@ class ModelDownloadService {
     }
 
     // Runs on a background thread. The hardened core (resume, locking, fail-closed verification)
-    // lives in ModelManager; the service adds the platform task and the settings-page percent.
+    // lives in ModelManager (whisper) / NemotronModelManager (Nemotron GGUF); the service adds the
+    // platform task and the settings-page percent. The model id routes to the right manager — the
+    // Nemotron quant ids are disjoint from the whisper ids, so this is unambiguous.
     private fun download(modelId: String, indicator: ProgressIndicator) {
-        ModelManager.download(modelId, indicator) { percent -> publish(modelId, percent) }
+        val onPercent: (Int) -> Unit = { percent -> publish(modelId, percent) }
+        if (NemotronModelManager.contains(modelId)) {
+            NemotronModelManager.download(modelId, indicator, onPercent)
+        } else {
+            ModelManager.download(modelId, indicator, onPercent)
+        }
     }
 
     private companion object {

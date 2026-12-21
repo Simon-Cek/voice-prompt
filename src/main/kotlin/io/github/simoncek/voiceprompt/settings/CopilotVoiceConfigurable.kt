@@ -6,6 +6,8 @@ import io.github.simoncek.voiceprompt.state.DictationStatus
 import io.github.simoncek.voiceprompt.state.isCapturing
 import io.github.simoncek.voiceprompt.audio.MicrophoneTester
 import io.github.simoncek.voiceprompt.stt.ModelManager
+import io.github.simoncek.voiceprompt.stt.NemotronLanguage
+import io.github.simoncek.voiceprompt.stt.NemotronModelManager
 import io.github.simoncek.voiceprompt.stt.WhisperLanguage
 import io.github.simoncek.voiceprompt.stt.WhisperRuntime
 import com.intellij.openapi.Disposable
@@ -17,6 +19,7 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
 import com.intellij.ui.RoundedLineBorder
+import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.util.ui.JBUI
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.dsl.builder.Align
@@ -31,11 +34,13 @@ import com.intellij.ui.dsl.builder.RightGap
 import java.awt.Dimension
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
+import java.awt.event.ItemEvent
 import java.nio.file.Files
 import javax.sound.sampled.AudioSystem
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JEditorPane
+import javax.swing.JList
 import javax.swing.JPanel
 import javax.swing.SwingConstants
 
@@ -55,9 +60,16 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
         )
     }
     private val levelMeter = LevelMeter()
-    private val languageEnabled = AtomicBooleanProperty(!ModelManager.isEnglishOnly(s.modelName))
+    private val languageEnabled = AtomicBooleanProperty(!isEnglishOnlyLocked())
     private var languageComment: JEditorPane? = null
     private var languageCell: Cell<ComboBox<String>>? = null
+    private var engineCell: Cell<ComboBox<SttEngine>>? = null
+
+    /**
+     * The language the combo legitimately held — the target for reverting an engine-unsupported
+     * pick (§5.5). Seeded when the language row is built.
+     */
+    private var lastLanguage: String? = null
     private var micComponent: JComponent? = null
     private var testButton: JButton? = null
     private var hintCell: Cell<JBLabel>? = null
@@ -188,6 +200,25 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
             }
 
             groupRowsRange(VoiceBundle["settings.model"], indent = false) {
+                row(VoiceBundle["settings.engine.title"]) {
+                    val engine = comboBox(
+                        SttEngine.values().toList(),
+                        TextCellRenderer<SttEngine> { engineLabel(it) },
+                    )
+                    engineCell = engine
+                    engine.bindItem({ s.engine }, { s.engine = it ?: s.engine })
+                        .widthGroup("voiceCombos")
+                        .comment(VoiceBundle["settings.engine.hint"])
+                        // The model section acts immediately (Use/Delete write the state directly),
+                        // so an engine switch must too — otherwise the list below would keep showing
+                        // the previous engine's models until the dialog is applied.
+                        .applyToComponent {
+                            addItemListener { event ->
+                                if (event.stateChange == ItemEvent.SELECTED) onEngineChanged()
+                            }
+                        }
+                }
+
                 row {
                     cell(modelsPanel).align(Align.FILL)
                 }
@@ -195,9 +226,9 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
                 row(VoiceBundle["language.title"]) {
                     val language = comboBox(
                         WhisperLanguage.values().map { it.code },
-                        TextCellRenderer<String> { code ->
-                            WhisperLanguage.fromCode(code).displayName
-                        },
+                        // Greys out the entries the selected engine cannot transcribe (§5.5);
+                        // the selection guard below refuses to keep one of those selected.
+                        LanguageCellRenderer { s.engine },
                     )
                     language.bindItem({ s.language }, { s.language = it ?: s.language })
                         .widthGroup("voiceCombos")
@@ -205,6 +236,10 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
                         .comment(languageHint())
                     languageComment = language.comment
                     languageCell = language
+                    lastLanguage = s.language
+                    language.component.addItemListener { event ->
+                        if (event.stateChange == ItemEvent.SELECTED) onLanguageSelected()
+                    }
                     syncLanguage()
                 }
             }
@@ -247,9 +282,28 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
 
     // --- speech models (per-row Use / Download / Delete) ---
 
+    /** The model catalog of the selected engine — the list below shows exactly this engine's models. */
+    private fun catalogFor(engine: SttEngine): List<ModelManager.ModelOption> = when (engine) {
+        SttEngine.WHISPER -> ModelManager.AVAILABLE_MODELS
+        SttEngine.NEMOTRON -> NemotronModelManager.AVAILABLE_MODELS
+    }
+
+    /** The model the selected engine transcribes with (each engine remembers its own). */
+    private fun activeModelId(): String = when (s.engine) {
+        SttEngine.WHISPER -> s.modelName
+        SttEngine.NEMOTRON -> s.nemotronModelName
+    }
+
+    private fun setActiveModelId(modelId: String) {
+        when (s.engine) {
+            SttEngine.WHISPER -> s.modelName = modelId
+            SttEngine.NEMOTRON -> s.nemotronModelName = modelId
+        }
+    }
+
     private fun statusOf(option: ModelManager.ModelOption): ModelStatus {
         if (available(option)) {
-            return if (option.id == s.modelName) ModelStatus.ACTIVE else ModelStatus.INSTALLED
+            return if (option.id == activeModelId()) ModelStatus.ACTIVE else ModelStatus.INSTALLED
         }
         return if (option.bundled && ModelManager.bundledModelAvailable()) {
             ModelStatus.BUNDLED
@@ -263,16 +317,27 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
      * inside the plugin jar and the user hasn't explicitly deleted it. The bundled model is
      * extracted to disk lazily (on first transcription or Restore), so it counts as installed
      * even before that; an explicit deletion is what turns it into the restorable BUNDLED state.
+     * Nemotron has no bundled model: installed means the GGUF is on disk.
      */
-    private fun available(option: ModelManager.ModelOption): Boolean =
-        ModelManager.isInstalled(option.id) ||
-            (option.bundled && ModelManager.bundledModelAvailable() && !s.bundledModelDeleted)
+    private fun available(option: ModelManager.ModelOption): Boolean = when (s.engine) {
+        SttEngine.WHISPER ->
+            ModelManager.isInstalled(option.id) ||
+                (option.bundled && ModelManager.bundledModelAvailable() && !s.bundledModelDeleted)
+        SttEngine.NEMOTRON -> NemotronModelManager.isInstalled(option.id)
+    }
 
     private fun useModel(option: ModelManager.ModelOption) {
         if (!available(option)) return
-        s.modelName = option.id
+        setActiveModelId(option.id)
         refreshModels()
     }
+
+    /**
+     * The English-only lock applies to Whisper's `.en` models (they ship without auto-detect);
+     * every Nemotron model is multilingual, so the lock never applies under it.
+     */
+    private fun isEnglishOnlyLocked(): Boolean =
+        s.engine == SttEngine.WHISPER && ModelManager.isEnglishOnly(s.modelName)
 
     private fun refreshModels() {
         rebuildModelRows()
@@ -282,7 +347,7 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
     private fun rebuildModelRows() {
         val rowsDisposable = session ?: return
         modelsPanel.removeAll()
-        val options = ModelManager.AVAILABLE_MODELS
+        val options = catalogFor(s.engine)
         options.forEachIndexed { index, option ->
             val constraints = GridBagConstraints().apply {
                 gridx = 0
@@ -316,7 +381,7 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
      * and unlocks it when a multilingual model is active, when the spoken language can be chosen.
      */
     private fun syncLanguage() {
-        val englishOnly = ModelManager.isEnglishOnly(s.modelName)
+        val englishOnly = isEnglishOnlyLocked()
         languageEnabled.set(!englishOnly)
         languageComment?.text = languageHint()
         if (englishOnly) {
@@ -331,12 +396,25 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
         }
     }
 
-    private fun languageHint(): String =
-        if (ModelManager.isEnglishOnly(s.modelName)) VoiceBundle["language.englishOnly.hint"]
-        else VoiceBundle["language.multilingual.hint"]
+    private fun languageHint(): String = when {
+        // §5.5: Greek/Thai have no Nemotron production locale — say so while one is selected
+        // (it stays selectable only because it may have been picked under Whisper; the engine
+        // then fails clearly with the same message).
+        s.engine == SttEngine.NEMOTRON && !NemotronLanguage.isSupported(currentLanguageCode()) ->
+            VoiceBundle.message("language.nemotron.unsupported", WhisperLanguage.fromCode(currentLanguageCode()).displayName)
+        isEnglishOnlyLocked() -> VoiceBundle["language.englishOnly.hint"]
+        else -> VoiceBundle["language.multilingual.hint"]
+    }
+
+    /** The language the combo currently shows — it may hold an uncommitted selection (see [syncLanguage]). */
+    private fun currentLanguageCode(): String =
+        (languageCell?.component?.selectedItem as? String) ?: s.language
 
     private fun deleteModel(option: ModelManager.ModelOption) {
-        val file = ModelManager.modelFile(option.id)
+        val file = when (s.engine) {
+            SttEngine.WHISPER -> ModelManager.modelFile(option.id)
+            SttEngine.NEMOTRON -> NemotronModelManager.modelFile(option.id)
+        }
         // A bundled model can be deleted even before it was extracted to disk: the deletion then
         // just marks it as removed so the row offers to Restore it from the plugin jar.
         if (!Files.isRegularFile(file) && !option.bundled) return
@@ -354,13 +432,47 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
         if (confirmed != Messages.YES) return
         Files.deleteIfExists(file)
         if (option.bundled) s.bundledModelDeleted = true
-        if (s.modelName == option.id) {
-            val fallback = ModelManager.AVAILABLE_MODELS
+        if (activeModelId() == option.id) {
+            val fallback = catalogFor(s.engine)
                 .firstOrNull { it.id != option.id && available(it) }
-                ?.id ?: ModelManager.DEFAULT_MODEL
-            s.modelName = fallback
+                ?.id
+            when {
+                fallback != null -> setActiveModelId(fallback)
+                // Whisper can always fall back to the bundled default; Nemotron has no bundled
+                // model, so the selection stays on the deleted id and dictation notifies to
+                // download one (that notification carries an Open Settings action).
+                s.engine == SttEngine.WHISPER -> setActiveModelId(ModelManager.DEFAULT_MODEL)
+            }
         }
         refreshModels()
+    }
+
+    /** The engine combo changed: commit the pending selection and switch the list + language behavior to it. */
+    private fun onEngineChanged() {
+        // The binding may only commit on dialog apply, so write the pending selection now — the
+        // rebuilt list below must never read a stale engine.
+        val selected = engineCell?.component?.selectedItem as? SttEngine
+        if (selected != null) s.engine = selected
+        refreshModels()
+    }
+
+    /**
+     * The language combo changed. While Nemotron is active, entries without a production locale
+     * (Greek, Thai — §5.5) are greyed out; a disabled renderer component alone is not a hard
+     * block, so revert any pick of one (keyboard or mouse) to the last legitimate selection.
+     */
+    private fun onLanguageSelected() {
+        val code = (languageCell?.component?.selectedItem as? String) ?: return
+        if (s.engine == SttEngine.NEMOTRON && !NemotronLanguage.isSupported(code)) {
+            lastLanguage?.let { languageCell?.component?.selectedItem = it }
+            return
+        }
+        lastLanguage = code
+    }
+
+    private fun engineLabel(engine: SttEngine): String = when (engine) {
+        SttEngine.WHISPER -> VoiceBundle["settings.engine.whisper"]
+        SttEngine.NEMOTRON -> VoiceBundle["settings.engine.nemotron"]
     }
 
     private fun onMicTestClick() {
@@ -400,5 +512,22 @@ class CopilotVoiceConfigurable : BoundSearchableConfigurable(
                 add(info.name)
             }
         }
+    }
+}
+
+/**
+ * Renders the plugin language codes with their display names (like [TextCellRenderer]), and greys
+ * out the entries the selected engine cannot transcribe: Nemotron has no production locale for
+ * Greek and Thai (§5.5 of docs/nemotron-engine-plan.md), so those two stay visible but disabled
+ * while Nemotron is active. [engine] is read at render time, so the popup always reflects the
+ * current selection. The companion selection guard in
+ * [CopilotVoiceConfigurable.onLanguageSelected] blocks picking a greyed entry by keyboard as well
+ * — a disabled renderer component alone is not a hard block in Swing.
+ */
+private class LanguageCellRenderer(private val engine: () -> SttEngine) : SimpleListCellRenderer<String>() {
+
+    override fun customize(list: JList<out String>, value: String, index: Int, selected: Boolean, hasFocus: Boolean) {
+        text = WhisperLanguage.fromCode(value).displayName
+        isEnabled = engine() != SttEngine.NEMOTRON || NemotronLanguage.isSupported(value)
     }
 }

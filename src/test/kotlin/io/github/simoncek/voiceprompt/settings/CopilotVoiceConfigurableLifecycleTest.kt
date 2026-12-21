@@ -30,4 +30,21 @@ class CopilotVoiceConfigurableLifecycleTest : LightPlatformTestCase() {
         // The framework (or a double close) must not be able to crash us by disposing twice.
         configurable.disposeUIResources()
     }
+
+    fun test_panel_renders_under_the_nemotron_engine() {
+        // The engine dropdown, the per-engine model list and the language renderer all branch on
+        // the engine — build the page under Nemotron too, so a crash there (e.g. a Nemotron row
+        // hitting a whisper-only path) fails this test rather than the real settings dialog.
+        val settings = CopilotVoiceSettings.instance
+        val savedEngine = settings.engine
+        try {
+            settings.engine = SttEngine.NEMOTRON
+            val configurable = CopilotVoiceConfigurable()
+            val panel = configurable.createPanel()
+            assertNotNull("createPanel() must return a panel under Nemotron", panel)
+            configurable.disposeUIResources()
+        } finally {
+            settings.engine = savedEngine
+        }
+    }
 }

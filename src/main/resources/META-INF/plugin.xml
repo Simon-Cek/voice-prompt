@@ -94,7 +94,7 @@
             This plugin is an independent project. It is not affiliated with, endorsed by, or sponsored by
             GitHub, Inc., Microsoft, OpenAI or JetBrains. GitHub and GitHub Copilot are trademarks of GitHub, Inc.
             Whisper is a speech recognition model released by OpenAI. Voice Prompt is licensed under Apache 2.0.
-            It bundles whisper.cpp and ggml (both MIT) and MIT-licensed OpenAI Whisper model weights.
+            It bundles whisper.cpp, transcribe.cpp and ggml (all MIT) and MIT-licensed OpenAI Whisper model weights.
           </small>
         </p>
     ]]></description>
