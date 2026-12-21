@@ -54,8 +54,6 @@ interface ChatLocator {
  */
 object CopilotChatLocator {
 
-    private val log = Logger.getInstance(CopilotChatLocator::class.java)
-
     fun locator(): ChatLocator = resolve(CopilotVersion.installed())
 
     /**
@@ -73,12 +71,7 @@ object CopilotChatLocator {
 
     fun findToolWindow(project: Project?): ToolWindow? = locator().findToolWindow(project)
 
-    fun findInput(window: ToolWindow): ChatInput? {
-        // Review N20: per-dictation context (this version line, the scan line, every candidate)
-        // is debug; only the outcome lines (SELECTED / NO input found) stay info.
-        log.debug("findInput: copilot=${CopilotVersion.describe()}")
-        return locator().findInput(window)
-    }
+    fun findInput(window: ToolWindow): ChatInput? = locator().findInput(window)
 }
 
 /**
@@ -113,10 +106,23 @@ class LenientChatLocator : ChatLocator {
 
     override fun findInput(window: ToolWindow): ChatInput? {
         val root = window.contentManager.contents.firstNotNullOfOrNull { it.component } ?: return null
-        // Review N20: this runs on every dictation, so the context below (the window, every
-        // candidate component) is debug. The outcome lines further down (SELECTED / NO input
-        // found) stay info — that is the line a user wants when asking where a dictation went.
-        log.debug("findInput: scanning tool window '${window.title}' (id=${window.id})")
+        return findInputIn(root, "tool window '${window.title}' (id=${window.id})")
+    }
+
+    /**
+     * The tier scan, split out so tests can drive it with a genuinely *showing* component tree:
+     * tool-window content mounted via `ToolWindowManager` never passes `isShowing` in light tests
+     * (there is no frame behind it), and refusing not-showing candidates — the whole point of the
+     * showing gate — is what makes [findInput] production-correct.
+     *
+     * Review N20: this runs on every dictation, so the per-call context below (the Copilot version,
+     * the scanned root, every candidate component) is debug. The outcome lines further down
+     * (SELECTED / NO input found) stay info — that is the line a user wants when asking where a
+     * dictation went.
+     */
+    internal fun findInputIn(root: JComponent, rootDescription: String): ChatInput? {
+        log.debug("findInput: copilot=${CopilotVersion.describe()}")
+        log.debug("findInput: scanning $rootDescription")
 
         val editable = UIUtil.findComponentsOfType(root, JTextComponent::class.java)
             .filter { it.isEditable && it.isEnabled }
@@ -137,17 +143,21 @@ class LenientChatLocator : ChatLocator {
             log.info("findInput: SELECTED Copilot input ${it.javaClass.name} (showing)")
             return ChatInput.Swing(it, verified = true)
         }
+        // A Copilot-named text field that is `isVisible` but NOT `isShowing` is an unmounted /
+        // hidden session card: writing into it grows a document nobody can see (the silent
+        // invisible-write bug). Refuse it loudly instead — the visible-UI scan in the sink and
+        // the retry after window.show() are the paths that can still find a real, showing input.
         copilot.firstOrNull { it.isVisible }?.let {
-            log.info("findInput: SELECTED Copilot input ${it.javaClass.name} (visible, not showing)")
-            return ChatInput.Swing(it, verified = true)
+            log.info("findInput: REFUSING Copilot input ${it.javaClass.name} — visible flag set but NOT showing (hidden/unmounted card)")
         }
 
         // Fallbacks for other plugin versions / layouts. Review N18: this matches *any*
-        // visible, writable EditorTextField in the window (a search box included), so it is
+        // showing, writable EditorTextField in the window (a search box included), so it is
         // only verified when the field or an ancestor identifies as Copilot's — otherwise the
         // sink still injects the text but leaves the Enter to the user (the issue #7 risk).
+        // `isShowing`, not `isVisible`: a not-showing field is a hidden card, not a target.
         val editorField = UIUtil.findComponentsOfType(root, EditorTextField::class.java)
-            .firstOrNull { it.isVisible && it.isEnabled && it.editor?.document?.isWritable == true }
+            .firstOrNull { it.isShowing && it.isEnabled && it.editor?.document?.isWritable == true }
         if (editorField != null) {
             val ed = editorField.editor ?: return null
             val verified = identifiesAsCopilot(editorField)
@@ -155,19 +165,16 @@ class LenientChatLocator : ChatLocator {
             return ChatInput.Editor(ed, editorField, verified)
         }
 
-        // Unverified tiers: the first editable we can see, whatever it is. The sink will inject
-        // text here, but it must NOT auto-send — in a Copilot-titled window this can be a search
-        // box or any other text field (issue #7).
+        // Unverified tier: the first editable that is actually *showing*, whatever it is. The
+        // sink will inject text here, but it must NOT auto-send — in a Copilot-titled window this
+        // can be a search box or any other text field (issue #7). Not-showing editables are
+        // refused (same invisible-write bug as above), not silently preferred.
         editable.firstOrNull { it.isShowing }?.let {
             log.info("findInput: SELECTED (fallback first-editable showing, UNVERIFIED) ${it.javaClass.name}")
             return ChatInput.Swing(it, verified = false)
         }
-        editable.firstOrNull { it.isVisible }?.let {
-            log.info("findInput: SELECTED (fallback first-editable visible, UNVERIFIED) ${it.javaClass.name}")
-            return ChatInput.Swing(it, verified = false)
-        }
 
-        log.info("findInput: NO input found")
+        log.info("findInput: NO input found (nothing showing in $rootDescription)")
         return null
     }
 

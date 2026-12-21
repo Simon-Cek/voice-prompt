@@ -2,13 +2,10 @@ package io.github.simoncek.voiceprompt.actions
 
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.progress.EmptyProgressIndicator
-import com.intellij.openapi.wm.ToolWindowAnchor
-import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.testFramework.LightPlatformTestCase
 import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.runInEdtAndGet
-import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ThrowableRunnable
 import io.github.simoncek.voiceprompt.settings.CopilotVoiceSettings
 import io.github.simoncek.voiceprompt.stt.ModelManager
@@ -21,7 +18,7 @@ import java.util.logging.Handler
 import java.util.logging.Level
 import java.util.logging.LogRecord
 import java.util.logging.Logger
-import javax.swing.JPanel
+import javax.swing.JFrame
 import javax.swing.JTextField
 
 /**
@@ -47,10 +44,12 @@ import javax.swing.JTextField
  *
  * Coverage notes:
  *  - The success test also drives the real deliverToChat + sink chain
- *    (SwingInjectionSink / ClipboardPasteSink / ChatSinkChain) against a fixture tool
- *    window, so their log surface is captured too — audited: class names and lengths only,
- *    and their exceptions (NoCopilotWindowException, InputNotFoundException,
- *    SinkCancelledException) carry static messages.
+ *    (SwingInjectionSink / ClipboardPasteSink / ChatSinkChain) against a fixture input, so their
+ *    log surface is captured too — audited: class names and lengths only, and their exceptions
+ *    (NoCopilotWindowException, InputNotFoundException, SinkCancelledException) carry static
+ *    messages. The fixture is a *shown* frame holding a Copilot-named field: tool-window content
+ *    is never `isShowing` in light tests, and the sink's visible-UI scan — the route the real IDE
+ *    takes since Copilot 1.22's editor-based composer — only accepts showing candidates.
  *  - The engine's own log lines are audited separately: they log lengths, exit codes,
  *    stderr tails and HTTP status + error-body tails — never the transcript (whisper's
  *    output is stdout, read only on success).
@@ -97,19 +96,17 @@ class TranscriptLogGuardTest : LightPlatformTestCase() {
     fun test_success_path_logs_lengths_not_the_transcript() {
         val s = session()
         prepareModel()
-        // The fixture window: the locator finds it via its candidate ids (the real Copilot
-        // window registers under "Copilot Chat"), and the input the way the locator finds it
-        // (first editable).
-        val field = JTextField()
-        val panel = JPanel().apply { add(field) }
+        // The fixture must be reachable by the sink's visible-UI scan — the route the real IDE
+        // takes, since Copilot 1.22's composer is an editor-based surface no tool-window scan
+        // sees. Tool-window content is never `isShowing` in light tests, so the fixture is a
+        // genuinely shown frame holding a Copilot-named input (the class-name filter the scan
+        // uses: "copilot" + "input"/"chat"/"textarea").
+        val field = CopilotChatInputField()
+        val frame = JFrame("Copilot Chat (fixture)")
+        frame.contentPane.add(field)
         runInEdtAndGet {
-            val w = ToolWindowManager.getInstance(project)
-                .registerToolWindow("Copilot Chat", panel, ToolWindowAnchor.BOTTOM)
-            // The registered component is not a Content yet — add it, so the sink has a root
-            // component to scan (like the real Copilot window's content).
-            w.contentManager.addContent(ContentFactory.getInstance().createContent(panel, "input", false))
-            w.setTitle("Copilot Chat")
-            w.show()
+            frame.pack()
+            frame.isVisible = true
         }
         try {
             val processor = LeakCaptureProcessor()
@@ -141,6 +138,7 @@ class TranscriptLogGuardTest : LightPlatformTestCase() {
         } finally {
             s.engineTranscribe = null
             s.deliverTranscript = null
+            runInEdtAndGet { frame.dispose() }
         }
     }
 
@@ -298,6 +296,14 @@ class TranscriptLogGuardTest : LightPlatformTestCase() {
             return Action.NONE
         }
     }
+
+    /**
+     * A text field whose class name carries "copilot" + "input" — the shape the sink's
+     * visible-UI scan matches (it looks for Copilot's composer by class name, so a plain
+     * JTextField is never a candidate). Shown inside a visible frame, it is a legal injection
+     * target for the chain under test.
+     */
+    private class CopilotChatInputField : JTextField()
 
     companion object {
         private const val MARKER = "VP_LEAK_GUARD"
